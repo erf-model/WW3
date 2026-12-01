@@ -171,7 +171,7 @@ SUBROUTINE WW3_SEND_TO_ERF
     USE CONSTANTS
     USE MPICOMM
     USE W3GDATMD  ! HAS NX, NY
-    USE W3ADATMD, ONLY: HS, WLM
+    USE W3ADATMD, ONLY: HS, WLM, MPI_COMM_WAVE
     USE W3ODATMD, ONLY: NDST, UNDEF, IAPROC, NAPROC
     USE W3ADATMD, ONLY: NSEALM
     USE W3PARALL, ONLY : INIT_GET_ISEA, SYNCHRONIZE_GLOBAL_ARRAY
@@ -200,13 +200,10 @@ SUBROUTINE WW3_SEND_TO_ERF
   CHARACTER(LEN=80)   :: exename
   REAL, ALLOCATABLE       :: X1(:,:)
 
-#ifdef W3_PDLIB
-  REAL(rkind)         :: XY_SEND(NX*NY)
-  REAL(rkind)         :: XY_SYNCH_SEND(NSEA)
-#else
   DOUBLE PRECISION    :: XY_SEND(NX*NY)
-  DOUBLE PRECISION    :: XY_SYNCH_SEND(NSEA)
-#endif
+  ! Hs and L on all sea points: each rank fills its own, and the sum is on the root
+  DOUBLE PRECISION    :: HS_SEA(NSEA), WLM_SEA(NSEA), HS_ALL(NSEA), WLM_ALL(NSEA)
+  INTEGER             :: TAG_HS, TAG_WLM
 #endif
 
     INTEGER            :: JSEA, ISEA, IX, IY, I, J
@@ -235,8 +232,6 @@ SUBROUTINE WW3_SEND_TO_ERF
      other_root = 0
   end if
 
-  ALLOCATE(X1(NX+1,NY))
-!  ALLOCATE(XY_SEND(NX*NY))
   if (MyProc-1 .eq. this_root) then
      if (rank_offset .eq. 0) then !  the first program
         CALL MPI_Send(NX, 1, MPI_INT, other_root, 0, MPI_COMM_WORLD, IERR_MPI)
@@ -247,58 +242,42 @@ SUBROUTINE WW3_SEND_TO_ERF
      end if
   end if
 
+  ! HS and WLM hold this rank's NSEAL sea points (JSEA); each sea point ISEA belongs to
+  !    one rank, so the sum over the ranks of WW3 puts every one on the root
+  HS_SEA  = 0.
+  WLM_SEA = 0.
+  DO JSEA=1, NSEAL
+     CALL INIT_GET_ISEA(ISEA, JSEA)
+     HS_SEA(ISEA)  = HS(JSEA)
+     WLM_SEA(ISEA) = WLM(JSEA)
+  END DO
+  CALL MPI_REDUCE(HS_SEA,  HS_ALL,  NSEA, MPI_DOUBLE_PRECISION, MPI_SUM, 0, MPI_COMM_WAVE, IERR_MPI)
+  CALL MPI_REDUCE(WLM_SEA, WLM_ALL, NSEA, MPI_DOUBLE_PRECISION, MPI_SUM, 0, MPI_COMM_WAVE, IERR_MPI)
+
   if (MyProc-1 .eq. this_root) then
      if (rank_offset .eq. 0) then !  the first program
-        X1     = UNDEF
-        XY_SEND     = UNDEF
-        ! CALL S2GRID(HS, X1)
-        XY_SYNCH_SEND = HS
-        CALL SYNCHRONIZE_GLOBAL_ARRAY(XY_SYNCH_SEND)
- 
-        DO JSEA=1, NSEA
-           CALL INIT_GET_ISEA(ISEA, JSEA)
-           IX     = MAPSF(ISEA,1)
-           IY     = MAPSF(ISEA,2)
-           XY_SEND((IX)+(IY-1)*NX)=XY_SYNCH_SEND(ISEA)
-        END DO
-
-        CALL MPI_Send(XY_SEND, NX*NY, MPI_DOUBLE, other_root, 2, MPI_COMM_WORLD, IERR_MPI)
-        X1     = UNDEF
-        XY_SYNCH_SEND = WLM
-        CALL SYNCHRONIZE_GLOBAL_ARRAY(XY_SYNCH_SEND)
-        DO JSEA=1, NSEA
-           CALL INIT_GET_ISEA(ISEA, JSEA)
-           IX     = MAPSF(ISEA,1)
-           IY     = MAPSF(ISEA,2)
-           XY_SEND((IX)+(IY-1)*NX)=XY_SYNCH_SEND(ISEA)
-        END DO
-        CALL MPI_Send(XY_SEND, NX*NY, MPI_DOUBLE, other_root, 4, MPI_COMM_WORLD, IERR_MPI)
+        TAG_HS  = 2
+        TAG_WLM = 4
      else ! the second program
-        X1     = UNDEF
-        XY_SEND     = UNDEF
-        XY_SYNCH_SEND = HS
-        CALL SYNCHRONIZE_GLOBAL_ARRAY(XY_SYNCH_SEND)
-        DO JSEA=1, NSEA
-           CALL INIT_GET_ISEA(ISEA, JSEA)
-           IX     = MAPSF(ISEA,1)
-           IY     = MAPSF(ISEA,2)
-           XY_SEND((IX)+(IY-1)*NX)=XY_SYNCH_SEND(ISEA)
-        END DO
-        CALL MPI_Send(XY_SEND, NX*NY, MPI_DOUBLE, other_root, 3, MPI_COMM_WORLD, IERR_MPI)
-        X1     = UNDEF
-        XY_SYNCH_SEND = WLM
-        CALL SYNCHRONIZE_GLOBAL_ARRAY(XY_SYNCH_SEND)
-        DO JSEA=1, NSEA
-           CALL INIT_GET_ISEA(ISEA, JSEA)
-           IX     = MAPSF(ISEA,1)
-           IY     = MAPSF(ISEA,2)
-           XY_SEND((IX)+(IY-1)*NX)=XY_SYNCH_SEND(ISEA)
-        END DO
-        CALL MPI_Send(XY_SEND, NX*NY, MPI_DOUBLE, other_root, 5, MPI_COMM_WORLD, IERR_MPI)
+        TAG_HS  = 3
+        TAG_WLM = 5
      end if
+     ! The points of the grid that are not sea points are UNDEF
+     XY_SEND = UNDEF
+     DO ISEA=1, NSEA
+        IX = MAPSF(ISEA,1)
+        IY = MAPSF(ISEA,2)
+        XY_SEND(IX+(IY-1)*NX) = HS_ALL(ISEA)
+     END DO
+     CALL MPI_Send(XY_SEND, NX*NY, MPI_DOUBLE, other_root, TAG_HS, MPI_COMM_WORLD, IERR_MPI)
+     XY_SEND = UNDEF
+     DO ISEA=1, NSEA
+        IX = MAPSF(ISEA,1)
+        IY = MAPSF(ISEA,2)
+        XY_SEND(IX+(IY-1)*NX) = WLM_ALL(ISEA)
+     END DO
+     CALL MPI_Send(XY_SEND, NX*NY, MPI_DOUBLE, other_root, TAG_WLM, MPI_COMM_WORLD, IERR_MPI)
   end if
-
-  DEALLOCATE(X1)
 #endif
 #endif
 
