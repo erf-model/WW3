@@ -58,7 +58,11 @@ Options:
   -C coupl         : invoke test using <coupl> coupled application
                    :   OASIS : OASIS3-mct ww3_shel coupled application
                    :   ESMF  : ESMF ww3_multi coupled application
-                   :   MPMD  : ESMF ww3_shel coupled application
+                   :   MPMD  : ww3_shel and COASTER (ERF) as an amrex::MPMD pair;
+                   :           MPMD_EXE and MPMD_INPUTS name the COASTER executable
+                   :           and deck (default: build/coaster and
+                   :           Exec/WW3_ABL/inputs_ERF_WW3 of the COASTER this
+                   :           WW3 is a submodule of)
   -d               : invoke main program using gdb (non-parallel)
   -f               : force pre- and post-processing programs to be compiled
                    : non-MPI (i.e., with SHRD switch); default is all programs
@@ -1552,14 +1556,17 @@ then
 	halfnproc=$(($nproc / 2))
 	echo "Consider setting up environment to put other executable in $path_w or $path_w/toy_model"
 	echo "Use $halfnproc MPI Ranks for both of them"
-	path_mpmd_e=~/codes/ERF/Exec/DevTests/ABL_with_WW3/ERF3d.gnu.DEBUG.MPI.ex
-	path_mpmd_i=~/codes/ERF/Exec/DevTests/ABL_with_WW3/inputs_mpmd
-        echo "Currently hardcoding executable and input file to $path_mpmd_e $path_mpmd_i , if this is not found assume submodule"
-	if ! [ -f $path_mpmd_i ]; then
-	    path_mpmd_e=$ww3_dir/../../Exec/DevTests/ABL_with_WW3/ERF3d.gnu.DEBUG.MPI.ex
-	    path_mpmd_i=$ww3_dir/../../Exec/DevTests/ABL_with_WW3/inputs_mpmd
+	# The other program is COASTER, which couples ERF to WW3. With WW3 checked out as
+	# COASTER's Submodules/WW3, ww3_dir/../.. is COASTER's top directory.
+	coaster_dir=$ww3_dir/../..
+	path_mpmd_e=${MPMD_EXE:-$coaster_dir/build/coaster}
+	path_mpmd_i=${MPMD_INPUTS:-$coaster_dir/Exec/WW3_ABL/inputs_ERF_WW3}
+	echo "MPMD partner: $path_mpmd_e $path_mpmd_i (set MPMD_EXE and MPMD_INPUTS to change)"
+	if ! [ -x $path_mpmd_e ] || ! [ -f $path_mpmd_i ]; then
+	    errmsg "MPMD needs a COASTER built with COASTER_ENABLE_WW3 and its deck: set MPMD_EXE and MPMD_INPUTS"
+	    exit 1
 	fi
-	mkdir $path_w/MPMD
+	mkdir -p $path_w/MPMD
         cp $path_mpmd_e $path_w/MPMD
         cp $path_mpmd_i $path_w/MPMD
       if [ $runcmd = "srun" ]
