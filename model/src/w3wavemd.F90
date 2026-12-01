@@ -1055,12 +1055,7 @@ CALL WW3_RECEIVE_FROM_ERF()
     ! write(6123,*) 'Magnitude Values:', magnitude_values, 'Theta Values:', theta_values
     close(6123)
 
-! REPLACE U10(ISEA) and U10D(ISEA)
-
-DO JSEA=1, NSEAL
-   U10(JSEA) = magnitude_values(JSEA)
-   U10D(JSEA) = theta_values(JSEA)
-END DO
+! The wind of ERF replaces U10 and U10D in the time loop, after WW3's own wind input
 
       ! ==================================================================== /
       !
@@ -1190,6 +1185,15 @@ print*, "DO  LOOP, IT, NT: ",  IT, NT
           U10D   = 0.
           UST    = 0.05
           USTDIR = 0.05
+        END IF
+        !
+        ! The wind of ERF, received at the start of this call, replaces WW3's own on
+        ! every sea point (ERF's direction is in (-pi/2, 3pi/2), WW3's in [0, 2pi))
+        IF ( ERF_WIND_RECEIVED ) THEN
+          DO ISEA = 1, NSEA
+            U10 (ISEA) = MAX ( REAL(magnitude_values(ISEA)) , 0.001 )
+            U10D(ISEA) = MOD ( TPI + REAL(theta_values(ISEA)) , TPI )
+          END DO
         END IF
 
 #ifdef W3_DEBUGRUN
@@ -1514,33 +1518,6 @@ print*, "DO  LOOP, IT, NT: ",  IT, NT
           ENDIF
 #endif
 ! print *, "WW3: ABOUT TO CALL SOURCE TERM SUBROUTINE", ISEA, U10(ISEA)
-if (.FALSE.) then
-print *, "WW3: Calling WW3_RECEIVE_FROM_ERF from w3wavemd"
-CALL WW3_RECEIVE_FROM_ERF()
-    open(unit=6123, file='ww3_mpi_recv.txt', status='unknown', access='append', action="write")
-     DO JSEA=1, NSEAL
-         CALL INIT_GET_ISEA(ISEA, JSEA)
-         IX     = MAPSF(ISEA,1)
-         IY     = MAPSF(ISEA,2)
-         ! Need correct mapping of magnitude_values and theta_values
-         COUNTER = IX + (IY-1) * NX
-
-!         mag_values(ISEA) = magnitude_values(ISEA)
-!         th_values(ISEA) = theta_values(ISEA)
-
-         WRITE(6123, *) "(", IX, IY, ")", n_elements, ISEA, JSEA, COUNTER, size(magnitude_values), magnitude_values(ISEA),  size(theta_values), theta_values(ISEA)
-     END DO
-    ! write(6123,*) 'Magnitude Values:', magnitude_values, 'Theta Values:', theta_values
-    close(6123)
-
-! REPLACE U10(ISEA) and U10D(ISEA)
-
-DO JSEA=1, NSEAL
-   U10(JSEA) = magnitude_values(JSEA)
-   U10D(JSEA) = theta_values(JSEA)
-END DO
- 
-ENDIF
 
 #ifdef W3_PDLIB
 

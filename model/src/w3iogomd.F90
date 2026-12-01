@@ -155,6 +155,8 @@ MODULE W3IOGOMD
 
    REAL(8), allocatable :: magnitude_values(:)
    REAL(8), allocatable :: theta_values(:)
+   ! True once WW3_RECEIVE_FROM_ERF has the wind of ERF on every sea point, on every rank
+   LOGICAL :: ERF_WIND_RECEIVED = .FALSE.
   !/
   !/ Private parameter statements (ID strings)
   !/
@@ -309,7 +311,8 @@ SUBROUTINE WW3_RECEIVE_FROM_ERF
     USE CONSTANTS
     USE MPICOMM
     USE W3GDATMD
-    USE W3ADATMD, ONLY: HS, WLM
+    USE W3ADATMD, ONLY: HS, WLM, MPI_COMM_WAVE
+    USE W3SERVMD, ONLY: EXTCDE
     USE W3ODATMD, ONLY: NDST, UNDEF, IAPROC, NAPROC
     USE W3ADATMD, ONLY: NSEALM
     USE W3PARALL, ONLY : INIT_GET_ISEA, SYNCHRONIZE_GLOBAL_ARRAY
@@ -412,6 +415,23 @@ n_elements = NX * NY
         call MPI_RECV(theta_values, n_elements, MPI_DOUBLE, other_root, 15, MPI_COMM_WORLD, MPI_STATUS_IGNORE, IERR_MPI)
      end if
   end if
+
+  ! Only the root has the wind; W3WAVE sets U10 and U10D on all sea points on every rank
+  CALL MPI_BCAST(n_elements, 1, MPI_INTEGER, 0, MPI_COMM_WAVE, IERR_MPI)
+  if (n_elements .ne. NSEA) then
+     WRITE (NDST,*) 'WW3_RECEIVE_FROM_ERF: ERF sends the wind on ', n_elements, &
+          ' points, but WW3 has ', NSEA, ' sea points; they must be the same'
+     CALL EXTCDE(1)
+  end if
+  if (MyProc-1 .ne. this_root) then
+     if (allocated(magnitude_values)) deallocate(magnitude_values)
+     if (allocated(theta_values)) deallocate(theta_values)
+     allocate(magnitude_values(n_elements))
+     allocate(theta_values(n_elements))
+  end if
+  CALL MPI_BCAST(magnitude_values, n_elements, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WAVE, IERR_MPI)
+  CALL MPI_BCAST(theta_values, n_elements, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WAVE, IERR_MPI)
+  ERF_WIND_RECEIVED = .TRUE.
 
 #endif
 #endif
